@@ -1,59 +1,73 @@
-embassy-pwm-buzzer
+# hazard3-pwm-buzzer
 
-[![Crates.io](https://img.shields.io/crates/v/embassy-pwm-buzzer.svg)](https://crates.io/crates/embassy-pwm-buzzer)
-[![Documentation](https://img.shields.io/docsrs/embassy-pwm-buzzer/latest.svg)](https://docs.rs/embassy-pwm-buzzer)
-[![License](https://img.shields.io/crates/l/embassy-pwm-buzzer.svg)](LICENSE)
+[![Crates.io](https://img.shields.io/crates/v/hazard3-pwm-buzzer.svg)](https://crates.io/crates/hazard3-pwm-buzzer)
+[![Documentation](https://img.shields.io/docsrs/hazard3-pwm-buzzer/latest.svg)](https://docs.rs/hazard3-pwm-buzzer)
+[![License](https://img.shields.io/crates/l/hazard3-pwm-buzzer.svg)](LICENSE)
 
-**Driver asynchrone `no_std` pour piloter un buzzer passif (piezo) via PWM matériel.**
+A `no_std`, asynchronous Rust driver for controlling a passive piezoelectric buzzer with hardware PWM.
 
-Conçu pour l'écosystème [Embassy](https://embassy.dev), ce driver permet de générer des tonalités musicales et des mélodies sur RP2040 et RP2350 sans charger le processeur, en utilisant les périphériques PWM natifs.
+Designed for the [Embassy](https://embassy.dev) ecosystem, `hazard3-pwm-buzzer` generates tones and melodies on RP2040 and RP2350 devices without busy-waiting by using the native PWM peripheral.
 
----
+## Features
 
-## ⚡ Caractéristiques
+- Hardware PWM-based tone generation
+- 50% PWM duty cycle for clear, efficient output
+- Asynchronous playback with `hazard3-time`
+- Standard musical note constants for octaves 3 through 6
+- Frequency and PWM register-range validation
+- `#![forbid(unsafe_code)]` and no standard-library dependency
+- RP2350 A2 and B0 feature variants
 
-- **Contrôle PWM matériel** : Calcul dynamique du diviseur pour une clarté sonore optimale avec un cycle de service de 50%.
-- **Async natif** : Intégration totale avec `embassy-time` pour des durées précises sans attente active.
-- **Dictionnaire de notes** : Fréquences musicales standard incluses (C4, D4, etc.).
-- **Sécurité et Robustesse** : `#![forbid(unsafe_code)]` et gestion rigoureuse des limites physiques du PWM.
-- **Agnostique** : Compatible avec n'importe quelle puce de la famille RP (Pico 1, Pico 2, etc.).
+## Installation
 
----
+Add the crate and the required RP and time crates to `Cargo.toml`:
 
-## 📦 Installation
-
-Ajoutez ceci à votre `Cargo.toml` :
 ```toml
 [dependencies]
-embassy-pwm-buzzer = { version = "0.2.0", features = ["rp235xa"] } # ou "rp2040" ou "rp235xb"
-embassy-rp = "0.10"
-embassy-time = "0.5"
+hazard3-pwm-buzzer = { version = "0.2.0", features = ["rp235xa"] }
+hazard3-rp = "0.7"
+hazard3-time = "0.5"
 ```
----
 
-# 🚀 UtilisationJouer une simple noteRustuse 
-````rust
-embassy_pwm_buzzer::{Buzzer, notes::*};
-use embassy_rp::pwm::{Config, Pwm};
+Select the feature that matches your RP2350 variant:
+
+| Feature | Target |
+| --- | --- |
+| `rp235xa` | RP2350 A2 |
+| `rp235xb` | RP2350 B0 |
+
+No RP2350 feature is enabled by default. The project may require the corresponding feature and RISC-V target when compiling firmware.
+
+## Quick Start
+
+The following example initializes PWM on GP16 and plays A4 (440 Hz) for 500 ms:
+
+```rust
+use hazard3_pwm_buzzer::{Buzzer, notes::NOTE_A4};
+use hazard3_rp::pwm::{Config, Pwm};
 
 #[embassy_executor::main]
-async fn main(spawner: Spawner) {
-    let p = embassy_rp::init(Default::default());
+async fn main(_spawner: embassy_executor::Spawner) {
+    let p = hazard3_rp::init(Default::default());
 
-    // Initialisation du PWM sur la broche GP16
     let pwm = Pwm::new_free(p.PWM_CH0, p.PIN_16, Config::default());
-    let mut buzzer = Buzzer::new(pwm, 125_000_000); // Horloge système 125MHz
+    let mut buzzer = Buzzer::new(pwm, 125_000_000);
 
-    // Joue un "La" (440Hz) pendant 500ms
-    if let Err(e) = buzzer.play_note(NOTE_A4, 500).await {
-        defmt::error!("Erreur buzzer : {:?}", e);
+    if let Err(error) = buzzer.play_note(NOTE_A4, 500).await {
+        defmt::error!("Buzzer error: {:?}", error);
     }
 }
+```
 
-````
+The second argument to `Buzzer::new` is the system clock frequency in Hertz. Passing the wrong clock frequency will produce an incorrect PWM frequency.
 
-## Créer une mélodie d'alerte
-````rust
+## Melodies
+
+Use `SILENCE` (0 Hz) to insert a pause, or stop playback explicitly with `stop()`:
+
+```rust
+use hazard3_pwm_buzzer::notes::*;
+
 let melody = [
     (NOTE_C5, 100),
     (SILENCE, 50),
@@ -61,29 +75,64 @@ let melody = [
     (NOTE_G4, 300),
 ];
 
-for (note, duration) in melody {
-    buzzer.play_note(note, duration).await?;
+for (frequency, duration_ms) in melody {
+    buzzer.play_note(frequency, duration_ms).await?;
 }
-````
----
+```
 
-## 🔴 Câblage (Exemple RP2350 / Pico 2)
+The crate's note module follows 12-tone equal temperament with A4 as 440 Hz.
 
-| Broche Buzzer | Connexion    | Note                                       |
-| :------------ | :----------- | :----------------------------------------- |
-| **VCC / +3.3V**   | GP18 (PWM)  | N'importe quelle broche compatible PWM     |
-| **GND / -**   | GND           | Masse commune                              |
+## PWM Configuration
 
+`apply_frequency()` calculates the PWM counter top value from the configured system clock:
 
----
+```text
+top = (clock_frequency / 16) / requested_frequency
+```
 
-# 🛠️ Gestion des erreurs
+The divisor is fixed at 16, and the compare value is set to `top / 2` to produce a 50% duty cycle. Frequencies outside the supported range are rejected.
 
-Le driver utilise **l'énumération** BuzzerError pour assurer la stabilité du système :
-- FrequencyTooLow : La fréquence demandée dépasse les capacités du registre 16 bits du PWM.
-- FrequencyTooHigh : La fréquence dépasse 20 kHz (limite audible et matérielle).
+## Error Handling
 
----
+The `BuzzerError` enum reports invalid frequencies:
 
-# 📜 Licence
-GPL-2.0-or-later — Copyright (C) 2026 Jorge Andre Castro.
+| Variant | Meaning |
+| --- | --- |
+| `FrequencyTooLow` | The frequency is below 20 Hz or cannot fit the PWM configuration |
+| `FrequencyTooHigh` | The frequency is above 20,000 Hz |
+
+For logging support, enable the `defmt` feature and the optional `defmt` dependency feature:
+
+```toml
+[dependencies]
+hazard3-pwm-buzzer = { version = "0.2.0", features = ["rp235xa", "defmt"] }
+```
+
+## Wiring
+
+Connect a passive piezo buzzer as follows:
+
+| Buzzer | RP2350/Pico |
+| --- | --- |
+| Positive / signal | GP16, or another PWM-capable pin used by the code |
+| Negative / ground | GND |
+
+The example uses PWM channel 0 and GP16. Update both values consistently if a different PWM pin is used. Passive piezo elements typically do not require a separate power supply, but a suitable resistor or drive stage may be needed for your hardware.
+
+## Development
+
+Check the library for an RP2350 RISC-V target:
+
+```bash
+cargo check --target riscv32imac-unknown-none-elf --features rp235xa
+```
+
+Use `rp235xb` instead when building for the RP2350 B0 variant.
+
+## License
+
+This project is licensed under `GPL-2.0-or-later`.
+
+## Author
+
+Developed by Jorge Andre Castro.

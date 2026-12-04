@@ -2,11 +2,11 @@
 // GPL-2.0-or-later
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-// Le cfg_attr permet d'utiliser defmt seulement s'il est activé
+// Enable defmt formatting only when the feature is activated.
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum BuzzerError {
-    /// Fréquence trop basse pour le matériel (registre TOP > 65535).
+    /// Frequency is too low for the hardware (TOP register exceeds 65535).
     FrequencyTooLow,
-    /// Fréquence trop haute (risque d'endommager le piezo ou inaudible).
+    /// Frequency is too high or outside the supported audible range.
     FrequencyTooHigh,
 }

@@ -1,10 +1,10 @@
 // Copyright (C) 2026 Jorge Andre Castro
-// GPL-2.0-or-later
 
-//! # embassy-pwm-buzzer
+//! # hazard3-pwm-buzzer
 //!
-//! Driver pour buzzer passif (piezo) utilisant le PWM matériel du RP2040/RP2350.
-//! Optimisé pour l'écosystème asynchrone Embassy.
+//! Async driver for passive piezo buzzers using the hardware PWM peripherals
+//! on RP2040 and RP2350 devices.
+//! Optimized for the Embassy asynchronous ecosystem.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -13,23 +13,25 @@ pub mod error;
 pub mod notes;
 
 use error::BuzzerError;
-use embassy_rp::pwm::{Config, Pwm}; // Instance a été retiré dans Embassy 0.10.0
-use embassy_time::Timer;
+use hazard3_rp::pwm::{Config, Pwm};
+use hazard3_time::Timer;
 
-/// Driver pour buzzer passif.
+/// Driver for passive piezoelectric buzzers.
 pub struct Buzzer<'d> {
     pwm: Pwm<'d>,
     clock_freq: u32,
 }
 
 impl<'d> Buzzer<'d> {
-    /// Crée un nouveau driver Buzzer.
-    /// `clock_freq` est la fréquence système (ex: 125_000_000 pour 125MHz).
+    /// Creates a new buzzer driver.
+    ///
+    /// `clock_freq` is the system clock frequency (for example, `125_000_000`
+    /// for a 125 MHz clock).
     pub fn new(pwm: Pwm<'d>, clock_freq: u32) -> Self {
         Self { pwm, clock_freq }
     }
 
-    /// Joue une note à une fréquence précise (Hz) pendant une durée (ms).
+    /// Plays a tone at a precise frequency (Hz) for a duration (ms).
     pub async fn play_note(&mut self, freq: u32, duration_ms: u64) -> Result<(), BuzzerError> {
         if freq == 0 {
             self.stop();
@@ -42,36 +44,42 @@ impl<'d> Buzzer<'d> {
         Ok(())
     }
 
-    /// Applique une fréquence au PWM sans bloquer l'exécution.
+    /// Applies a frequency to the PWM peripheral without blocking execution.
     pub fn apply_frequency(&mut self, freq: u32) -> Result<(), BuzzerError> {
-        // Limites de l'audition humaine et protection matérielle
-        if freq < 20 { return Err(BuzzerError::FrequencyTooLow); }
-        if freq > 20_000 { return Err(BuzzerError::FrequencyTooHigh); }
+        // Human hearing limits and hardware protection.
+        if freq < 20 {
+            return Err(BuzzerError::FrequencyTooLow);
+        }
+        if freq > 20_000 {
+            return Err(BuzzerError::FrequencyTooHigh);
+        }
 
         let mut config = Config::default();
-        
-        // Calcul pour obtenir la fréquence : freq = clock / (div * top)
-        // Utilisation d'un diviseur fixe de 16 pour une bonne résolution audio.
+
+        // Frequency calculation: freq = clock / (div * top).
+        // With divider_x16, a value of `DIV * 16` represents a divider of `DIV`.
         const DIV: u32 = 16;
-        config.divider = (DIV as u8).into(); 
-        
+        config.divider_x16 = ((DIV as u16) * 16).into();
+        config.enable = true;
+
         let top = (self.clock_freq / DIV) / freq;
-        
-        // Vérification des limites du registre TOP (16 bits)
-        if top > 0xFFFF || top == 0 { 
-            return Err(BuzzerError::FrequencyTooLow); 
+
+        // Check the 16-bit TOP register limits.
+        if top > 0xFFFF || top == 0 {
+            return Err(BuzzerError::FrequencyTooLow);
         }
-        
+
         config.top = top as u16;
-        config.compare_a = (top / 2) as u16; // Duty cycle 50% = clarté sonore maximale
-        
+        config.compare_a = (top / 2) as u16; // 50% duty cycle.
+
         self.pwm.set_config(&config);
         Ok(())
     }
 
-    /// Coupe le signal PWM immédiatement.
+    /// Stops the PWM signal immediately.
     pub fn stop(&mut self) {
         let mut config = Config::default();
+        config.enable = false;
         config.compare_a = 0;
         self.pwm.set_config(&config);
     }
